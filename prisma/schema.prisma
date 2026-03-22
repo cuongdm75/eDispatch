@@ -1,0 +1,277 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== ENUMS (SQLite uses String) ====================
+
+// FlightType: FIXED, SEASONAL, CHARTER, VIP
+// FuelingLevel: LEVEL_1, LEVEL_2
+// VehicleType: TANKER_TRUCK, HYDRANT_DISPENSER
+// OrderStatus: PENDING, ASSIGNED, IN_PROGRESS, COMPLETED, CANCELLED
+// ChannelType: ZALO, PHONE, EMAIL, SYSTEM
+// InspectionStatus: PASSED, FAILED, PENDING
+// InspectionType: DAILY, PERIODIC
+// FlightDataSource: FLIGHTRADAR24, FLIGHTAWARE, AIRPORT_FIS, MANUAL
+// FlightStatus: SCHEDULED, EN_ROUTE, DELAYED, LANDED, DEPARTED, CANCELLED
+// TicketStatus: DRAFT, COMPLETED
+// AuditAction: CREATE, UPDATE, DELETE, STATUS_CHANGE, REASSIGN
+
+// ==================== MODELS ====================
+
+model Location {
+  id        String   @id @default(cuid())
+  name      String
+  icaoCode  String   @unique
+  lat       Float
+  lng       Float
+  address   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  flights     FlightSchedule[]
+  fuelingOrders FuelingOrder[]
+  staff       Staff[]
+  vehicles    Vehicle[]
+  parkingBays ParkingBay[]
+}
+
+model FlightSchedule {
+  id             String   @id @default(cuid())
+  flightNumber   String
+  airline        String
+  aircraftType   String?
+  fuelType       String   @default("JET_A1")
+  origin         String
+  destination    String
+  flightType     String   @default("FIXED") // FIXED, SEASONAL, CHARTER, VIP
+  fuelingLevel   String   @default("LEVEL_1") // LEVEL_1, LEVEL_2
+  scheduledArrival  DateTime?
+  scheduledDeparture DateTime?
+  estimatedFuelKg  Float?
+  isRecurring    Boolean  @default(false)
+  recurringDays  String?  // JSON array of days: ["MON","TUE",...]
+  locationId     String
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  location       Location         @relation(fields: [locationId], references: [id])
+  fuelingOrders  FuelingOrder[]
+  flightTracking FlightTracking[]
+}
+
+model FuelingOrder {
+  id            String   @id @default(cuid())
+  flightId      String
+  locationId    String
+  status        String   @default("PENDING") // PENDING, ASSIGNED, IN_PROGRESS, COMPLETED, CANCELLED
+  priority      Int      @default(3) // 1=VIP, 2=Charter, 3=Fixed, 4=Seasonal
+  scheduledTime DateTime
+  fuelType      String   @default("JET_A1")
+  estimatedFuelKg Float?
+  actualFuelKg  Float?
+  notes         String?
+  cancelReason  String?
+  requestId     String?  // linked CustomerRequest
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  flight        FlightSchedule     @relation(fields: [flightId], references: [id])
+  location      Location           @relation(fields: [locationId], references: [id])
+  assignments   DispatchAssignment[]
+  request       CustomerRequest?   @relation(fields: [requestId], references: [id])
+}
+
+model Staff {
+  id             String   @id @default(cuid())
+  employeeCode   String   @unique
+  name           String
+  level          String   @default("LEVEL_1") // LEVEL_1, LEVEL_2
+  locationId     String
+  phone          String?
+  email          String?
+  certExpiry     DateTime?
+  trainingStatus String?
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  location       Location             @relation(fields: [locationId], references: [id])
+  assignments    DispatchAssignment[]
+  workLogs       WorkLog[]
+}
+
+model Vehicle {
+  id            String   @id @default(cuid())
+  name          String
+  plateNumber   String   @unique
+  type          String   @default("TANKER_TRUCK") // TANKER_TRUCK, HYDRANT_DISPENSER
+  fuelType      String   @default("JET_A1")
+  locationId    String
+  capacity      Float    @default(0) // max fuel capacity in liters
+  lat           Float?
+  lng           Float?
+  heading       Float?
+  lastPing      DateTime?
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  location      Location             @relation(fields: [locationId], references: [id])
+  assignments   DispatchAssignment[]
+  inspections   VehicleInspection[]
+  fuelInventory FuelInventory[]
+}
+
+model DispatchAssignment {
+  id          String    @id @default(cuid())
+  orderId     String
+  staffId     String
+  vehicleId   String
+  assignedAt  DateTime  @default(now())
+  startedAt   DateTime?
+  completedAt DateTime?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  order       FuelingOrder   @relation(fields: [orderId], references: [id])
+  staff       Staff          @relation(fields: [staffId], references: [id])
+  vehicle     Vehicle        @relation(fields: [vehicleId], references: [id])
+  ticket      FuelingTicket?
+}
+
+model FuelingTicket {
+  id             String   @id @default(cuid())
+  assignmentId   String   @unique
+  agentId        String
+  volumeL15      Float?
+  temperature    Float?
+  density        Float?
+  meterStart     Float?
+  meterEnd       Float?
+  startTime      DateTime?
+  endTime        DateTime?
+  pilotSignature String?  // Base64 canvas image
+  pilotName      String?
+  photos         String?  // JSON array of photo URLs
+  status         String   @default("DRAFT") // DRAFT, COMPLETED
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  assignment     DispatchAssignment @relation(fields: [assignmentId], references: [id])
+}
+
+model CustomerRequest {
+  id            String   @id @default(cuid())
+  channel       String   @default("PHONE") // ZALO, PHONE, EMAIL, SYSTEM
+  senderName    String
+  senderContact String?
+  content       String
+  flightRef     String?
+  fuelType      String?
+  estimatedFuelKg Float?
+  isConverted   Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  convertedOrders FuelingOrder[]
+}
+
+model VehicleInspection {
+  id          String   @id @default(cuid())
+  vehicleId   String
+  type        String   @default("DAILY") // DAILY, PERIODIC
+  date        DateTime @default(now())
+  status      String   @default("PENDING") // PASSED, FAILED, PENDING
+  inspector   String?
+  notes       String?
+  expiresAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  vehicle     Vehicle  @relation(fields: [vehicleId], references: [id])
+}
+
+model FuelInventory {
+  id           String   @id @default(cuid())
+  vehicleId    String
+  currentLevel Float    @default(0) // liters
+  maxCapacity  Float    @default(0)
+  fuelType     String   @default("JET_A1")
+  qualityCertValid Boolean @default(true)
+  lastChecked  DateTime @default(now())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  vehicle      Vehicle  @relation(fields: [vehicleId], references: [id])
+}
+
+model WorkLog {
+  id           String   @id @default(cuid())
+  staffId      String
+  assignmentId String?
+  hours        Float
+  date         DateTime @default(now())
+  description  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  staff        Staff    @relation(fields: [staffId], references: [id])
+}
+
+model FlightTracking {
+  id         String   @id @default(cuid())
+  flightId   String
+  source     String   @default("MANUAL") // FLIGHTRADAR24, FLIGHTAWARE, AIRPORT_FIS, MANUAL
+  status     String   @default("SCHEDULED") // SCHEDULED, EN_ROUTE, DELAYED, LANDED, DEPARTED, CANCELLED
+  eta        DateTime?
+  etd        DateTime?
+  bay        String?
+  lat        Float?
+  lng        Float?
+  altitude   Float?
+  rawData    String?  // JSON raw data from source
+  updatedAt  DateTime @updatedAt
+  createdAt  DateTime @default(now())
+
+  flight     FlightSchedule @relation(fields: [flightId], references: [id])
+}
+
+model ParkingBay {
+  id              String   @id @default(cuid())
+  locationId      String
+  bayNumber       String
+  bayType         String?  // HYDRANT, REMOTE
+  isOccupied      Boolean  @default(false)
+  currentFlightId String?
+  lat             Float?
+  lng             Float?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  location        Location @relation(fields: [locationId], references: [id])
+
+  @@unique([locationId, bayNumber])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  entityType  String   // FuelingOrder, DispatchAssignment, Vehicle, Staff, etc.
+  entityId    String
+  action      String   // CREATE, UPDATE, DELETE, STATUS_CHANGE, REASSIGN
+  prevValue   String?  // JSON
+  newValue    String?  // JSON
+  userId      String?
+  userName    String?
+  reason      String?
+  timestamp   DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([timestamp])
+}
